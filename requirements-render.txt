@@ -1,0 +1,6 @@
+# เวอร์ชันที่ทดสอบแล้วกับ Python 3.11.9 (ใช้ตอน deploy; Colab ใช้ requirements.txt ตามเดิม)
+google-genai==3.6.1
+gradio==6.32.0
+pydantic==2.14.4
+pandas==3.1.2
+pillow==13.0.0

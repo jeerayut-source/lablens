@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: lablens
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: pip install -r requirements-render.txt
+    startCommand: python app.py
+    healthCheckPath: /
+    autoDeployTrigger: commit
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: GRADIO_ANALYTICS_ENABLED
+        value: "False"
+      - key: LABLENS_MAX_RUNS_PER_DAY
+        value: "40"
+      - key: GEMINI_API_KEY
+        sync: false # วางค่าในหน้า Render เท่านั้น ห้ามใส่ในไฟล์นี้
+      - key: LABLENS_USER
+        sync: false # เว้นว่าง = เปิดสาธารณะ
+      - key: LABLENS_PASSWORD
+        sync: false
