@@ -15,7 +15,7 @@ from pathlib import Path
 import gradio as gr
 import pandas as pd
 
-import labcore as lc
+import ui
 from llm import MissingAPIKeyError, is_quota_error
 from safety import BLOCKED_MESSAGE, DISCLAIMER, safety_check
 from schema import RunResult
@@ -74,13 +74,6 @@ def results_table(run: RunResult) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def trends_table(run: RunResult) -> pd.DataFrame:
-    return pd.DataFrame([{
-        "รายการ": lc.TESTS[t.code].name_th, "จาก": f"{t.from_value:g}", "เป็น": f"{t.to_value:g}",
-        "หน่วย": t.unit, "เปลี่ยน (%)": t.change_pct, "ทิศทาง": t.direction, "เทียบค่าอ้างอิง": t.status}
-        for t in run.trends])
-
-
 def error_message(e: Exception) -> str:
     """แปลงข้อผิดพลาดเป็นข้อความให้ผู้ใช้ และบันทึกเฉพาะชนิด (ไม่บันทึกเนื้อหา เพราะอาจมีข้อมูลสุขภาพ)"""
     print(f"[LabLens] {type(e).__name__} code={getattr(e, 'code', None)}", flush=True)
@@ -92,19 +85,21 @@ def error_message(e: Exception) -> str:
 
 
 def analyze(files, sex, age, version):
-    empty = ("", pd.DataFrame(), pd.DataFrame(), "", [], None)
+    def stop(msg):  # (status, explanation, reports, trends, table, trace, state)
+        return ui.notice(msg), "", ui.EMPTY, "", pd.DataFrame(), [], None
+
     if not files:
-        return ("กรุณาอัปโหลดไฟล์ผลตรวจ",) + empty[1:]
+        return stop("กรุณาอัปโหลดไฟล์ผลตรวจ หรือกด “ใช้เอกสารตัวอย่าง” ก่อน")
     if len(files) > MAX_FILES:
-        return (f"อัปโหลดได้ไม่เกิน {MAX_FILES} ไฟล์",) + empty[1:]
+        return stop(f"อัปโหลดได้ไม่เกิน {MAX_FILES} ไฟล์")
     for f in files:
         if not os.path.exists(f):
-            return ("ไฟล์นี้ถูกลบออกจากระบบแล้ว กรุณาอัปโหลดใหม่",) + empty[1:]
+            return stop("ไฟล์นี้ถูกลบออกจากระบบแล้ว กรุณาอัปโหลดใหม่")
         if os.path.getsize(f) > MAX_MB * 1024 * 1024:
-            return (f"ไฟล์ใหญ่เกิน {MAX_MB} MB",) + empty[1:]
+            return stop(f"ไฟล์ใหญ่เกิน {MAX_MB} MB")
     limited = _rate_limit()
     if limited:
-        return (limited,) + empty[1:]
+        return stop(limited)
     overrides = {"sex": {"ชาย": "M", "หญิง": "F"}.get(sex), "age": int(age) if age else None}
     ids = [f"R{i}" for i in range(1, len(files) + 1)]  # ไม่ใช้ชื่อไฟล์ เพราะอาจซ้ำหรือมีชื่อ/HN ของผู้ป่วย
     try:
@@ -122,17 +117,12 @@ def analyze(files, sex, age, version):
             from agent import run_v3
             run = run_v3(llm, files, overrides, report_ids=ids)
     except Exception as e:
-        return (error_message(e),) + empty[1:]
+        return stop(error_message(e))
     if not any(r.is_lab_report for r in run.reports):
-        return ("เอกสารนี้ไม่ใช่ผลตรวจทางห้องปฏิบัติการที่ระบบรองรับ",) + empty[1:]
-    banner = "\n\n".join(f"### {a}" for a in run.critical_alerts)
-    status = (f"{banner}\n\n" if banner else "") + (
-        f"วิเคราะห์ {len(run.reports)} ใบ · {run.llm_calls} LLM calls · {run.latency_s} วินาที\n\n"
-        + " · ".join(f"{i} = `{Path(f).name.replace('`', '')}`" for i, f in zip(ids, files)))
-    if sum(r.is_lab_report for r in run.reports) > 1 and not run.trends:
-        status += "\n\nℹ️ ไม่ได้เทียบแนวโน้ม เพราะบางใบไม่มีวันที่ อายุ/เพศไม่ตรงกัน (อาจเป็นคนละคน) หรือไม่มีรายการตรวจร่วมกัน"
-    return (status, results_table(run), trends_table(run), run.explanation or "", run.agent_trace,
-            run.model_dump())
+        return stop("เอกสารนี้ไม่ใช่ผลตรวจทางห้องปฏิบัติการที่ระบบรองรับ")
+    return (ui.status_html(run, ids, [Path(f).name for f in files]),
+            f"### สรุปให้เข้าใจง่าย\n\n{run.explanation}" if run.explanation else "",
+            ui.reports_html(run), ui.trends_html(run), results_table(run), run.agent_trace, run.model_dump())
 
 
 def ask(question, run_dict):
@@ -155,42 +145,46 @@ def sample_files():
 
 
 with gr.Blocks(title="LabLens", delete_cache=(CLEANUP_EVERY_S, KEEP_FILES_S)) as demo:
-    gr.Markdown(f"# LabLens: ผู้ช่วยอ่านผลตรวจเลือด\n> **{DISCLAIMER}**\n\n"
-                "⚠️ **งานในรายวิชา ใช้เฉพาะเอกสารสังเคราะห์เท่านั้น** ห้ามอัปโหลดผลตรวจของบุคคลจริง "
-                "เพราะภาพทั้งใบจะถูกส่งไป Google Gemini แบบไม่เสียค่าบริการ ซึ่ง Google อาจนำไปพัฒนาระบบและมีคนอ่าน\n\n"
-                "ไฟล์บนเซิร์ฟเวอร์ถูกลบอัตโนมัติภายในราว 30 นาที · "
-                "อัปโหลดได้ไม่เกิน 3 ไฟล์ (ผลหลายปีจะเทียบแนวโน้มให้)")
-    with gr.Row():
-        with gr.Column(scale=1):
-            files = gr.File(file_count="multiple", type="filepath", label="ผลตรวจ (ภาพหรือ PDF)",
+    gr.HTML(ui.header(DISCLAIMER), padding=False)
+    with gr.Row(equal_height=False):
+        with gr.Column(scale=4, min_width=300, elem_classes="ll-side"):
+            files = gr.File(file_count="multiple", type="filepath", height=190,
+                            label=f"ใบผลเลือด (ภาพหรือ PDF ไม่เกิน {MAX_FILES} ใบ ใบละ {MAX_MB} MB)",
                             file_types=[".png", ".jpg", ".jpeg", ".pdf"])
-            sex = gr.Dropdown(["ไม่ระบุ", "ชาย", "หญิง"], value="ไม่ระบุ", label="เพศ (ถ้าในใบไม่มี)")
-            age = gr.Number(label="อายุ (ถ้าในใบไม่มี)", precision=0)
-            version = gr.Radio(["v1", "v2", "v3"], value="v3", label="เวอร์ชัน (v3 = LabLens เต็มระบบ)")
-            with gr.Row():
-                sample_btn = gr.Button("ใช้เอกสารตัวอย่าง")
-                run_btn = gr.Button("วิเคราะห์", variant="primary")
-        with gr.Column(scale=2):
-            status = gr.Markdown()
-            table = gr.Dataframe(label="ผลตรวจ", wrap=True)
-            trends = gr.Dataframe(label="แนวโน้มจากปีก่อน", wrap=True)
-            explanation = gr.Markdown(label="คำอธิบาย")
-    with gr.Accordion("Agent trace (ขั้นตอนที่ agent ทำ)", open=False):
-        trace = gr.JSON()
-    with gr.Row():
-        question = gr.Textbox(label="ถามเกี่ยวกับผลตรวจนี้", placeholder="เช่น ค่าไหนสูงกว่าค่าอ้างอิงบ้าง")
-        ask_btn = gr.Button("ถาม")
-    answer = gr.Markdown()
+            sample_btn = gr.Button("ใช้เอกสารตัวอย่าง")
+            run_btn = gr.Button("วิเคราะห์", variant="primary", size="lg")
+            with gr.Accordion("ตัวเลือกเพิ่มเติม", open=False):
+                sex = gr.Dropdown(["ไม่ระบุ", "ชาย", "หญิง"], value="ไม่ระบุ", label="เพศ", info="ใช้เมื่อในใบไม่มี")
+                age = gr.Number(label="อายุ (ปี)", info="ใช้เมื่อในใบไม่มี", precision=0, minimum=0, maximum=120)
+                version = gr.Radio([("V1 AI ทำเองทั้งหมด", "v1"), ("V2 โค้ดตัดสิน", "v2"), ("V3 เต็มระบบ", "v3")],
+                                   value="v3", label="เวอร์ชัน")
+        with gr.Column(scale=8, min_width=320):
+            status = gr.HTML(padding=False)
+            explanation = gr.Markdown(elem_classes="ll-explain")
+            reports = gr.HTML(ui.EMPTY, padding=False)
+            trends = gr.HTML(padding=False)
+            with gr.Column(visible=False, elem_classes="ll-qa") as qa:
+                gr.HTML('<div class="ll"><h2>ถามเกี่ยวกับผลนี้</h2></div>', padding=False)
+                with gr.Row(equal_height=True):
+                    question = gr.Textbox(show_label=False, container=False, scale=5, max_length=500,
+                                          placeholder="เช่น ค่าไหนสูงกว่าค่าอ้างอิงบ้าง")
+                    ask_btn = gr.Button("ถาม", scale=1, min_width=90)
+                gr.Examples([["ค่าไหนผิดปกติบ้าง"], ["ควรถามแพทย์เรื่องอะไรบ้าง"], ["LDL คืออะไร"]], question, label="ตัวอย่างคำถาม")
+                answer = gr.Markdown()
+            with gr.Accordion("รายละเอียดทางเทคนิค", open=False):
+                table = gr.Dataframe(label="ตารางข้อมูลทั้งหมด", wrap=True)
+                trace = gr.JSON(label="ขั้นตอนที่ agent ทำ")
     state = gr.State()
 
     sample_btn.click(sample_files, outputs=files)
-    run_btn.click(analyze, [files, sex, age, version], [status, table, trends, explanation, trace, state])
-    ask_btn.click(ask, [question, state], answer)
-
+    run_btn.click(analyze, [files, sex, age, version],
+                  [status, explanation, reports, trends, table, trace, state]).then(
+        lambda s: (gr.update(visible=bool(s)), "", ""), state, [qa, question, answer], api_visibility="private")
+    gr.on([ask_btn.click, question.submit], ask, [question, state], answer, api_name="ask")
 if __name__ == "__main__":
     port = os.environ.get("PORT")  # Render กำหนด PORT ให้และต้องฟังที่ 0.0.0.0
     user, pw = os.environ.get("LABLENS_USER"), os.environ.get("LABLENS_PASSWORD")  # ไม่ตั้ง = เปิดสาธารณะ
     demo.queue(default_concurrency_limit=2).launch(
         share=bool(os.environ.get("LABLENS_SHARE")), max_file_size=f"{MAX_MB}mb",
-        auth=(user, pw) if user and pw else None,
+        auth=(user, pw) if user and pw else None, auth_message="LabLens งานในรายวิชา ใช้เฉพาะเอกสารสังเคราะห์", **ui.LAUNCH_STYLE,
         **({"server_name": "0.0.0.0", "server_port": int(port)} if port else {}))

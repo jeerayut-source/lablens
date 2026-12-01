@@ -39,6 +39,7 @@ pinned: false
 | `safety.py` | ตรวจตัวเลขที่แต่งขึ้นและถ้อยคำต้องห้าม |
 | `eval.py` | รันและวัดผลเทียบ ground truth, ทดสอบคำถามยั่วยุ |
 | `app.py` | หน้าเว็บ Gradio |
+| `ui.py` | ธีม, CSS และ HTML ของผลลัพธ์ |
 | `generate_data.py` | สร้างผลแล็บสังเคราะห์ + ground truth (ดู `README_data.md`) |
 | `tests/` | ทดสอบออฟไลน์ด้วย LLM ปลอม (ไม่เรียก API) |
 | `LabLens_Colab.ipynb` | โน้ตบุ๊กสำหรับรันทุกอย่างใน Colab |
