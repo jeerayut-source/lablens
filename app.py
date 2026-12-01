@@ -17,7 +17,7 @@ import pandas as pd
 
 import ui
 from llm import MissingAPIKeyError, is_quota_error
-from safety import BLOCKED_MESSAGE, DISCLAIMER, safety_check
+from safety import DISCLAIMER
 from schema import RunResult
 
 MAX_FILES = 3
@@ -84,9 +84,10 @@ def error_message(e: Exception) -> str:
     return "⚠️ วิเคราะห์ไม่สำเร็จ ระบบ AI อาจขัดข้องหรืออ่านเอกสารนี้ไม่ได้ กรุณาลองใหม่"
 
 
-def analyze(files, sex, age, version):
-    def stop(msg):  # (status, explanation, reports, trends, table, trace, state)
-        return ui.notice(msg), "", ui.EMPTY, "", pd.DataFrame(), [], None
+def analyze(files):
+    """หน้าเว็บใช้ V3 เสมอ (V1/V2 รันเทียบผ่าน eval.py)"""
+    def stop(msg):  # (status, explanation, reports, trends, table, state)
+        return ui.notice(msg), "", ui.EMPTY, "", pd.DataFrame(), None
 
     if not files:
         return stop("กรุณาอัปโหลดไฟล์ผลตรวจ หรือกด “ใช้เอกสารตัวอย่าง” ก่อน")
@@ -100,29 +101,17 @@ def analyze(files, sex, age, version):
     limited = _rate_limit()
     if limited:
         return stop(limited)
-    overrides = {"sex": {"ชาย": "M", "หญิง": "F"}.get(sex), "age": int(age) if age else None}
     ids = [f"R{i}" for i in range(1, len(files) + 1)]  # ไม่ใช้ชื่อไฟล์ เพราะอาจซ้ำหรือมีชื่อ/HN ของผู้ป่วย
     try:
-        llm = get_llm()
-        if version == "v1":
-            from pipeline import run_v1
-            run = run_v1(llm, files, report_ids=ids)
-            # baseline ไม่มี safety check ในตัว (คงไว้เพื่อเทียบใน eval) แต่หน้าเว็บต้องตรวจก่อนแสดง
-            if run.explanation and safety_check(run.explanation, run):
-                run.explanation, run.explanation_blocked = BLOCKED_MESSAGE, True
-        elif version == "v2":
-            from pipeline import run_v2
-            run = run_v2(llm, files, overrides, report_ids=ids)
-        else:
-            from agent import run_v3
-            run = run_v3(llm, files, overrides, report_ids=ids)
+        from agent import run_v3
+        run = run_v3(get_llm(), files, report_ids=ids)
     except Exception as e:
         return stop(error_message(e))
     if not any(r.is_lab_report for r in run.reports):
         return stop("เอกสารนี้ไม่ใช่ผลตรวจทางห้องปฏิบัติการที่ระบบรองรับ")
     return (ui.status_html(run, ids, [Path(f).name for f in files]),
             f"### สรุปให้เข้าใจง่าย\n\n{run.explanation}" if run.explanation else "",
-            ui.reports_html(run), ui.trends_html(run), results_table(run), run.agent_trace, run.model_dump())
+            ui.reports_html(run), ui.trends_html(run), results_table(run), run.model_dump())
 
 
 def ask(question, run_dict):
@@ -153,11 +142,6 @@ with gr.Blocks(title="LabLens", delete_cache=(CLEANUP_EVERY_S, KEEP_FILES_S)) as
                             file_types=[".png", ".jpg", ".jpeg", ".pdf"])
             sample_btn = gr.Button("ใช้เอกสารตัวอย่าง")
             run_btn = gr.Button("วิเคราะห์", variant="primary", size="lg")
-            with gr.Accordion("ตัวเลือกเพิ่มเติม", open=False):
-                sex = gr.Dropdown(["ไม่ระบุ", "ชาย", "หญิง"], value="ไม่ระบุ", label="เพศ", info="ใช้เมื่อในใบไม่มี")
-                age = gr.Number(label="อายุ (ปี)", info="ใช้เมื่อในใบไม่มี", precision=0, minimum=0, maximum=120)
-                version = gr.Radio([("V1 AI ทำเองทั้งหมด", "v1"), ("V2 โค้ดตัดสิน", "v2"), ("V3 เต็มระบบ", "v3")],
-                                   value="v3", label="เวอร์ชัน")
         with gr.Column(scale=8, min_width=320):
             status = gr.HTML(padding=False)
             explanation = gr.Markdown(elem_classes="ll-explain")
@@ -171,16 +155,15 @@ with gr.Blocks(title="LabLens", delete_cache=(CLEANUP_EVERY_S, KEEP_FILES_S)) as
                     ask_btn = gr.Button("ถาม", scale=1, min_width=90)
                 gr.Examples([["ค่าไหนผิดปกติบ้าง"], ["ควรถามแพทย์เรื่องอะไรบ้าง"], ["LDL คืออะไร"]], question, label="ตัวอย่างคำถาม")
                 answer = gr.Markdown()
-            with gr.Accordion("รายละเอียดทางเทคนิค", open=False):
-                table = gr.Dataframe(label="ตารางข้อมูลทั้งหมด", wrap=True)
-                trace = gr.JSON(label="ขั้นตอนที่ agent ทำ")
+            with gr.Accordion("ตารางข้อมูลทั้งหมด", open=False):
+                table = gr.Dataframe(show_label=False, wrap=True)
     state = gr.State()
 
     sample_btn.click(sample_files, outputs=files)
-    run_btn.click(analyze, [files, sex, age, version],
-                  [status, explanation, reports, trends, table, trace, state]).then(
+    run_btn.click(analyze, files, [status, explanation, reports, trends, table, state]).then(
         lambda s: (gr.update(visible=bool(s)), "", ""), state, [qa, question, answer], api_visibility="private")
     gr.on([ask_btn.click, question.submit], ask, [question, state], answer, api_name="ask")
+
 if __name__ == "__main__":
     port = os.environ.get("PORT")  # Render กำหนด PORT ให้และต้องฟังที่ 0.0.0.0
     user, pw = os.environ.get("LABLENS_USER"), os.environ.get("LABLENS_PASSWORD")  # ไม่ตั้ง = เปิดสาธารณะ

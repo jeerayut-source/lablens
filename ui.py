@@ -49,8 +49,6 @@ CSS = """
 .ll-brand{display:flex;align-items:center;gap:10px;font-weight:700;color:var(--ll-brand);font-size:18px}
 .ll-head h1{font-size:clamp(26px,4.2vw,38px);line-height:1.35;margin:0;font-weight:700;color:var(--ll-ink);text-wrap:balance}
 .ll-head p{margin:0;color:var(--ll-muted)}
-.ll-warn{background:var(--ll-warn-bg);color:var(--ll-warn);border-radius:10px;padding:12px 16px;margin-top:8px}
-.ll-warn p{margin:0;color:inherit;max-width:none}
 .ll-alert{background:var(--ll-crit-bg);color:#fff;border-radius:10px;padding:14px 18px;margin-bottom:10px}
 .ll-alert strong{display:block;font-size:19px;color:#fff}
 .ll-alert ul{margin:4px 0 0;padding-left:20px}.ll-alert li{color:#fff}
@@ -112,10 +110,7 @@ def esc(x) -> str:
 def header(disclaimer: str) -> str:
     return (f'<div class="ll"><header class="ll-head"><div class="ll-brand">{_MARK}LabLens</div>'
             '<h1>อ่านผลเลือดให้เข้าใจง่าย และดูว่าเปลี่ยนไปอย่างไร</h1>'
-            f'<p>{esc(disclaimer)}</p></header>'
-            '<div class="ll-warn" role="note"><p><strong>งานในรายวิชา ใช้เฉพาะเอกสารสังเคราะห์</strong> '
-            'ห้ามอัปโหลดผลตรวจของบุคคลจริง เพราะภาพทั้งใบจะถูกส่งไป Google Gemini แบบไม่เสียค่าบริการ '
-            'ซึ่ง Google อาจนำไปพัฒนาระบบและมีคนอ่าน ไฟล์บนเซิร์ฟเวอร์ถูกลบอัตโนมัติภายในราว 30 นาที</p></div></div>')
+            f'<p>{esc(disclaimer)}</p></header></div>')
 
 
 EMPTY = ('<div class="ll"><div class="ll-empty"><svg width="260" height="26" viewBox="0 0 260 26" aria-hidden="true">'
